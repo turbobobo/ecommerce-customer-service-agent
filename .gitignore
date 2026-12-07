@@ -1,0 +1,36 @@
+# 本地配置与密钥
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+*.pem
+*.key
+
+# Python 与虚拟环境
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 数据库、聊天数据与备份
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.sql
+backups/
+
+# IDE、日志与本机文件
+.idea/
+.vscode/
+*.log
+logs/
+Thumbs.db
+.DS_Store
+DBN-*.zip
+ecommerce-agent-release.zip
