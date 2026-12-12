@@ -1,0 +1,11 @@
+.git
+.env
+.venv
+.idea
+**/__pycache__
+*.db
+*.db-*
+*.zip
+backups
+
+.rag_cache/

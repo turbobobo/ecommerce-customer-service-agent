@@ -1,45 +1,49 @@
-# 电商智能客服：业务试点基础版
+# 电商智能客服 Agent
 
-Python + FastAPI + LangChain + DeepSeek + Streamlit + SQLAlchemy；默认 SQLite，可切换 MySQL。本版本增加账号登录、用户数据隔离、人工工单、上下文检索和备份工具，仍为本地单店铺演示。
+基于 Python、FastAPI、LangChain、DeepSeek、Streamlit 和 SQLAlchemy 的电商客服学习项目。覆盖知识问答、本人订单查询、按商品明细申请售后，以及人工接单和多轮沟通。
+
+**定位：本地业务演示与求职作品。订单与签收数据为模拟数据，审核不会执行真实退款；尚未连接电商、物流或支付平台。**
 
 ## 目录
 
-- [快速启动](#安装与运行)
-- [功能与操作](#使用流程)
-- [架构与核心原理](#架构与核心原理)
-- [配置说明](#配置说明)
-- [代码阅读顺序](#代码阅读顺序)
-- [数据库与备份](#数据库升级策略)
-- [接口与验证](#接口与验证)
+- [快速启动](#快速启动)
+- [配置](#配置)
+- [演示账号与数据](#演示账号与数据)
+- [功能与操作](#功能与操作)
+- [架构与目录](#架构与目录)
+- [RAG与无依据处理](#rag与无依据处理)
+- [接口](#接口)
+- [数据库与迁移](#数据库与迁移)
+- [Docker与MySQL](#docker与mysql)
+- [测试与评估](#测试与评估)
 - [常见问题](#常见问题)
-- [生产边界与后续计划](#尚未接通的生产能力)
+- [安全与已知限制](#安全与已知限制)
 
-## 安装与运行
+## 快速启动
 
-需要 Python 3.11～3.13；本地默认 SQLite，不需要先安装 MySQL 或 Docker。
+需要 Python 3.11～3.13。以下命令在项目根目录的 PowerShell 中执行，默认SQLite无需安装额外数据库。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-仅当没有 `.env` 时执行：
-
-```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-已有 `.env` 请保留，避免覆盖密钥和数据库连接。填写 `DEEPSEEK_API_KEY` 后运行：
+打开 `.env` 填写自己的 `DEEPSEEK_API_KEY`。保留已有配置，不要用模板覆盖现有密钥或数据库连接。创建或升级数据库：
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+新环境可选择初始化下文的演示账号和明细，再启动：
 
 ```powershell
 .\.venv\Scripts\python.exe start.py
 ```
 
-打开 [聊天界面](http://127.0.0.1:8501)，选择“注册”创建账号，没有默认账号。注册后即可在输入框发起咨询。用户名为3～40位字母、数字或下划线，密码至少8位。每个账号生成独立演示订单，侧栏“我的演示订单”中可以找到订单号。API Key 模板为空，密钥仅在本地配置。
+访问 [聊天界面](http://127.0.0.1:8501)、[API文档](http://127.0.0.1:8000/docs)、[健康检查](http://127.0.0.1:8000/health)。保持终端运行，按 `Ctrl+C` 关闭前后端。PyCharm请选择项目 `.venv` 解释器运行 `start.py`。
 
-保持启动终端运行，按 `Ctrl+C` 停止前后端。也可在 PyCharm 中选择项目 `.venv` 解释器，直接运行 `start.py`。入口不会自动安装依赖。
-
-如果需要分别调试，在两个终端执行：
+分别调试时，在两个终端执行，避免与统一启动同时运行：
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
@@ -49,210 +53,299 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 .\.venv\Scripts\python.exe -m streamlit run ui.py
 ```
 
-不要同时使用统一启动和分开启动，否则端口会冲突。当前统一入口不启用后端热更新，修改后端代码或 `.env` 后请重启。
+## 配置
 
-## 使用流程
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| DEEPSEEK_API_KEY | 空 | 仅本地填写，不提交Git |
+| DEEPSEEK_BASE_URL | https://api.deepseek.com | 模型兼容接口 |
+| DEEPSEEK_MODEL | deepseek-chat | 需账号支持的模型名称 |
+| DATABASE_URL | sqlite:///./demo.db | 本地实际文件名以.env为准 |
+| BACKEND_URL | http://127.0.0.1:8000 | Streamlit进程环境变量，容器中指向API服务 |
 
-1. 注册/登录：密码采用随机盐 PBKDF2 哈希，登录令牌有效期12小时，数据库只保存令牌摘要。退出登录立即撤销当前令牌。
-2. 历史会话：左侧只列出当前账号最近100个会话，点击恢复消息；每页100条，支持加载更早记录。点击“新建会话”仅进入空白页，不创建数据库记录；首次发送时才请求服务端生成编号。成功问答写入后出现在列表，失败请求可能留下隐藏空会话。
-3. 知识问答：读取 Markdown 段落，使用字符 TF-IDF 检索；将最近两条用户提问加入查询上下文，再把前三条参考资料交给模型。
-4. 订单查询：模型可以选择只读订单工具，用户身份由后端注入，模型不能指定查询身份；其他账号订单统一返回不可访问。
-5. 人工工单：侧栏填写问题说明并主动提交，保存会话快照、问题说明、用户和工单状态；重复提交返回同一工单编号。会话暂停机器人回复，可新建会话继续其他咨询。
-6. 删除会话：点击标题旁的 🗑，确认后删除会话、全部消息和关联工单，不可撤销；删除操作审计仍保留。删除当前会话后回到空白页。
-7. 模型失败：显示重试或提交工单提示。失败问答不写入聊天记录；可在工单说明中补充失败问题。
+后端由 `app/config.py` 读取配置，同名环境变量优先于.env；BACKEND_URL由前端直接读取进程环境。SQLite相对路径基于工作目录，请从项目根目录运行。修改后端配置后重启。没有密钥可以登录和办理本地工单，但/chat会返回503，包括无依据降级问答。
 
-**人工工单目前是本地 pending 记录，没有人工坐席后台、接单回复或外部通知。不能声称已联系到真人。**
+## 演示账号与数据
 
-## 架构与核心原理
+新数据库执行以下命令初始化；已有账号时第一条命令会拒绝覆盖：
+
+```powershell
+.\.venv\Scripts\python.exe seed_demo.py
+.\.venv\Scripts\python.exe seed_order_lines.py
+```
+
+| 角色 | 用户名 | 公开演示密码 | 所属订单 |
+| --- | --- | --- | --- |
+| 人工客服 | staff | StaffDemo123! | 无个人订单，可接单审核 |
+| 买家 | buyer01 | BuyerDemo123! | ORDER1001、ORDER1002 |
+| 买家 | buyer02 | BuyerDemo123! | ORDER2001、ORDER2002 |
+| 买家 | buyer03 | BuyerDemo123! | ORDER3001、ORDER3002 |
+
+这些账号只在运行初始化脚本后存在，不会随启动自动创建。也可自行注册：用户名3～40位字母、数字或下划线，密码8～128位；注册生成该账号独立的DEMO订单。注册后若需要演示商品明细，再执行seed_order_lines.py。
+
+明细初始化仅补缺失数据，每个订单两种商品、各两件，金额为整数分。签收时间为首次初始化时刻，不反映订单文字状态或真实签收；七天后将不满足当前演示无理由规则。
+
+已有账号需要重置时，停止应用后显式运行 `python seed_demo.py --reset`：仅支持SQLite，会先备份再清空应用账号、令牌和关联业务数据；旧版无归属表不清理。不要将它当作普通升级步骤。
+
+对自行注册的客服账号，管理员可在本机授权：
+
+```powershell
+.\.venv\Scripts\python.exe manage_staff.py your_staff_username
+```
+
+没有网页自助提权功能。公开演示账号不应用于生产。
+
+## 功能与操作
+
+### 买家咨询与历史会话
+
+- 登录后直接输入问题；新建会话只进入空白页，首次发送才创建服务端会话。
+- 成功问答后进入左侧历史，最多显示最近100个有消息的会话；失败请求可能留下隐藏空会话。
+- 消息按100条分页，支持加载较早记录；模型上下文仅取最近12条消息。
+- 点击历史会话恢复记录。删除前需要确认，删除会话、消息、关联工单及负责人记录，保留独立售后申请和删除审计。
+- 买家只能查询自己的订单和会话，知道其他人的订单号不代表有访问权。
+
+### 按明细申请售后
+
+侧栏“申请售后 / 查看进度”或明确的聊天申请意图可打开表单，首页默认隐藏。选择商品、数量、原因并确认后提交。
+
+当前规则：已签收七天内、商品允许无理由退货且可申请数量充足。这里只模拟无理由退货；质量问题、保修及其他售后权利应人工核实，不能由此一概否定。
+
+申请状态为 pending → approved/rejected。待审核和通过的数量占用可申请额度，驳回释放额度。同订单不同明细可以分别申请；驳回后使用新请求键重提。审核仅更新状态和说明，不执行付款、退货物流或退款。
+
+前端在申请内容变化时生成新request_key，网络失败重试保留原键。服务端按用户与键做唯一约束：相同键同内容返回原申请，相同键不同内容返回409。数量预占与申请写入在同一事务中完成。旧版/after-sales记录保留展示与兼容，其一订单一申请限制不适用于新/returns接口。
+
+### 人工接单与多轮沟通
+
+1. 买家在侧栏填写说明提交工单，当前会话暂停机器人。
+2. 客服工作台点击接单，仅负责人可以发送人工回复。
+3. 默认回复后等待用户；买家可在“我的工单”发送补充。
+4. 客服可勾选关闭，用户仍可重开后重新接单。
+
+```text
+pending → processing → waiting_user → processing
+                   ↘ closed → pending（用户重开）
+```
+
+客服可查看初始快照和最新会话消息。工单关闭后机器人仍保持暂停，可新建会话继续咨询。未实现外部坐席平台、自动分配、转派和通知；人工工单由用户明确提交，模型不能声称已自动转接。
+
+## 架构与目录
 
 ```mermaid
 flowchart TD
-    A[浏览器] --> B[Streamlit ui.py]
-    B -->|HTTP 与 Bearer 令牌| C[FastAPI main.py]
-    C --> D[认证与会话归属校验]
-    D --> E[读取最近12条历史消息]
-    E --> F[TF-IDF 知识检索]
-    F --> G[LangChain 调用 DeepSeek]
-    G -->|按需请求工具| H[校验归属并查询演示订单]
-    H --> G
-    G --> I[保存问答与参考资料]
-    I --> B
-    D --> J[数据库：SQLite 或 MySQL]
-    H --> J
-    I --> J
+    A[Streamlit界面] --> B[FastAPI认证与归属检查]
+    B --> C[RAG检索及依据校验]
+    C --> D[DeepSeek工具调用]
+    D --> E[本人订单查询]
+    B --> F[售后规则与幂等事务]
+    B --> G[人工工单状态流转]
+    E --> H[(SQLite / MySQL)]
+    F --> H
+    G --> H
+    D --> A
 ```
 
-### RAG 如何实现
+| 路径 | 作用 |
+| --- | --- |
+| start.py / ui.py | 统一启动与聊天、买家、坐席界面 |
+| app/main.py | 认证、会话、工单创建、聊天协调 |
+| app/security.py | 密码哈希与服务端令牌认证 |
+| app/agent.py | 模型、订单工具及引用输出校验 |
+| app/rag.py / knowledge/ | 本地检索与六类场景资料 |
+| app/operations.py | 客服角色、工单处理及旧售后兼容 |
+| app/returns.py | 明细查询、新售后与数量控制 |
+| app/database.py | SQLAlchemy模型 |
+| migrations/ | 冻结基线与0002增量迁移 |
+| seed_demo.py / seed_order_lines.py | 账号与明细演示数据初始化 |
+| manage_staff.py / backup_db.py | 本机授权与SQLite备份 |
+| tests/ / evaluation/ | 业务回归、依据校验及检索评估 |
+| Dockerfile / compose.yaml / .github/ | 镜像、MySQL编排与CI配置 |
 
-`app/rag.py` 在模块加载时读取 `knowledge/*.md`，按空行切段，用文件名和段落编号记录来源。字符 TF-IDF 提取1～3字符组合，用余弦相似度检索，过滤分数不超过0.05的结果，最多返回三段。
+## RAG与无依据处理
 
-查询文本拼接最近两条用户提问与当前问题，属于简易上下文补充，并没有调用模型改写问题。索引在内存中，不使用 embedding API、向量数据库或语义重排序。修改知识库后重启后端重新索引。
+知识库使用Embedding语义向量检索，已移除TF-IDF与字符匹配过滤。回答模型继续使用DeepSeek；Embedding独立配置，可连接兼容OpenAI embeddings协议的服务。默认示例为阿里云text-embedding-v3，服务地址需与账号地域和业务空间一致，参考[官方文档](https://help.aliyun.com/en/model-studio/text-embedding-synchronous-api)。聊天密钥不能自动视为Embedding密钥。
 
-检索资料放入系统消息，与历史问答和当前提问一起发给 DeepSeek。参考来源随回复持久化。相似度分数不是正确率；没有检索结果时，目前仅通过提示词要求模型不要猜测，没有严格的答案依据校验或自动工单触发。
-
-### Agent 如何调用工具
-
-`ChatOpenAI` 通过配置的 `base_url` 访问 DeepSeek，类名不代表调用 OpenAI 服务。`bind_tools` 将 `lookup_order` 的参数与说明提供给模型。模型返回工具请求后，由 Python 查询数据库，再用 `ToolMessage` 把结果交回模型生成答复。
-
-`user_id` 来自认证，并通过闭包传入工具，不允许模型指定；订单不存在和不属于当前用户均返回“未找到可访问的订单”。最多进行四轮模型请求，每次配置45秒超时、最多一次重试。这些是单次请求配置，并非整个聊天流程的总时限。
-
-### 认证与权限
-
-密码采用随机盐、600000轮 PBKDF2-HMAC-SHA256。登录生成随机令牌，数据库保存 SHA-256 摘要和12小时过期时间，客户端使用 Bearer 认证。退出撤销当前令牌，不会撤销其他设备的令牌。令牌不是 JWT，当前没有刷新令牌或密码找回功能。
-
-会话读取、删除、工单创建都校验所有者，其他账号访问返回404。新账号的演示订单格式为 `DEMO` 加六位用户编号；请以侧栏实际显示为准，旧版 DEMO1001 不适用于新账号。
-
-## 配置说明
-
-| 环境变量              | 默认值                      | 作用              |
-| ----------------- | ------------------------ | --------------- |
-| DEEPSEEK_API_KEY  | 空                        | 自行填写有效密钥，切勿提交仓库 |
-| DEEPSEEK_BASE_URL | https://api.deepseek.com | 模型兼容接口地址        |
-| DEEPSEEK_MODEL    | deepseek-chat            | 模型名称，需账号实际支持    |
-| DATABASE_URL      | sqlite:///./demo.db      | SQLAlchemy 连接串  |
-
-配置由 `app/config.py` 读取；同名进程环境变量优先于 `.env`。数据库文件名以本地 `DATABASE_URL` 配置为准。没有密钥仍可注册、查看订单和提交工单，但无法聊天。SQLite 相对路径基于进程工作目录，推荐始终从项目根目录启动。
-
-`.streamlit/config.toml` 配置本机监听、8501端口和关闭使用统计；启动器也设置无交互模式，避免首次邮箱提示。前端与启动器访问本机后端时绕过环境代理，模型联网请求仍按其客户端网络配置执行。
-
-## 代码阅读顺序
-
-| 文件                     | 职责                               |
-| ---------------------- | -------------------------------- |
-| start.py               | 启动前后端，直连本机健康检查，退出时回收进程           |
-| ui.py                  | 登录、侧栏会话、聊天、工单、来源展示               |
-| app/main.py            | 鉴权接口、归属检查、分页、单进程限流、业务协调          |
-| app/security.py        | 密码哈希、令牌生成、认证与过期验证                |
-| app/agent.py           | 组装消息、DeepSeek 调用、用户专属订单工具和调用轮数上限 |
-| app/rag.py             | Markdown 加载、段落编号、TF-IDF 相似度检索    |
-| app/database.py        | 用户、令牌、会话、消息、订单、工单、审计表            |
-| backup_db.py           | SQLite 一致性备份与完整性检查               |
-| tests/test_business.py | 临时数据库中的权限、工单、历史与密码回归测试           |
-
-## 数据库升级策略
-
-新数据使用 `app_users`、`app_tokens`、`app_conversations`、`app_messages`、`app_orders`、`app_tickets`、`app_audit` 表。旧版 `messages`、`orders` 表保留，不删除、不自动分配给新用户，避免旧记录被任意注册账号认领。旧数据需管理员确认归属后另行导入。损坏数据库需从健康备份恢复，程序不提供自动修复。
-
-| 表                 | 用途                            |
-| ----------------- | ----------------------------- |
-| app_users         | 用户名与密码哈希                      |
-| app_tokens        | 令牌摘要、用户归属和到期时间                |
-| app_conversations | 会话归属、标题、active/handoff 状态     |
-| app_messages      | 用户与助手消息，助手参考资料 JSON           |
-| app_orders        | 用户专属演示订单                      |
-| app_tickets       | 问题说明、聊天快照、pending 状态；每个会话最多一个 |
-| app_audit         | 操作类型、用户、目标编号与时间               |
-
-数据库记录的业务时间使用 UTC。没有对话的会话不显示在历史列表。新表与旧表可共存，无需删除数据库。`create_all` 只能创建缺少的表，不能迁移已有字段；后续结构变更应引入 Alembic 并先备份。
-
-### MySQL
-
-`compose.yaml` **只启动 MySQL**，不包含前后端容器。安装并运行 Docker Desktop 后执行 `docker compose up -d`，等待数据库启动，将 `.env` 中连接串改为：
+在本地.env增加以下配置（不要覆盖已有聊天密钥）：
 
 ```ini
-DATABASE_URL=mysql+pymysql://service:service_password@127.0.0.1:3306/customer_service?charset=utf8mb4
+EMBEDDING_API_KEY=
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+EMBEDDING_MODEL=text-embedding-v3
+RAG_MIN_SCORE=0.55
 ```
 
-重启后端创建新表。SQLite 数据不会自动迁到 MySQL。Compose 密码只用于本地开发，生产应改为独立凭据和密钥管理。
+### 可选：硅基流动 BGE-M3
 
-### 备份与恢复
+如果使用硅基流动，在本地.env将上面的Embedding配置整组替换为：
+
+```ini
+EMBEDDING_API_KEY=你的硅基流动API密钥
+EMBEDDING_BASE_URL=https://api.siliconflow.cn/v1
+EMBEDDING_MODEL=BAAI/bge-m3
+RAG_MIN_SCORE=0.55
+```
+
+硅基流动[价格页面](https://siliconflow.cn/pricing)列有免费模型选项，实际价格、免费资格、限流和可用性以账号控制台为准，不保证永久免费。注意区分BAAI/bge-m3与Pro/BAAI/bge-m3，不能假定费用相同。[Embedding接口说明](https://siliconflow.readme.io/reference/createembedding)。
+
+| 配置项 | 作用 |
+| --- | --- |
+| EMBEDDING_BASE_URL | 服务商兼容API基础地址，不是网页或模型下载地址 |
+| EMBEDDING_MODEL | 该服务商提供的模型标识 |
+| EMBEDDING_API_KEY | 对应服务商的访问凭据，不要使用其他平台密钥 |
+
+`https://dashscope.aliyuncs.com/compatible-mode/v1` 是阿里云百炼兼容接口，示例搭配text-embedding-v3和阿里云密钥；`https://api.siliconflow.cn/v1` 是硅基流动接口，示例搭配BAAI/bge-m3和硅基流动密钥。客户端会在基础地址后访问embeddings端点，不要重复添加/embeddings。项目默认值与.env.example仍为阿里云，采用硅基流动时需显式覆盖；本节不修改现有.env。
+
+切换模型/地址后重新建立索引并运行检索评估，再重启后端：
+
+```powershell
+.\.venv\Scripts\python.exe build_index.py --force
+.\.venv\Scripts\python.exe evaluate_rag.py
+.\.venv\Scripts\python.exe start.py
+```
+
+重建会把知识文本发送给新服务商。不同模型的余弦分数分布不同，0.55只作初始设置，应结合无答案问题重新校准。Embedding免费不表示DeepSeek聊天免费，两者单独计费。Ollama等本地服务可避免云端Embedding调用费用，但需要自行安装模型并验证协议与硬件，当前没有自动安装流程。
+
+### 建立索引
+
+填写有效Embedding密钥并确认模型可用后执行：
+
+```powershell
+.\.venv\Scripts\python.exe build_index.py
+```
+
+文档会发送给配置的Embedding服务；首次建库及每次查询可能产生该服务费用。项目不自动读取聊天密钥，也不回退TF-IDF。没有Embedding配置时可以启动应用和办理工单，但知识问答返回检索服务不可用。订单号查询绕过文本检索，仍需聊天模型及权限工具。
+
+流程：Markdown按空行分段、过滤纯标题，长段按800字符/100字符重叠切分 → 生成稳定内容编号 → 文档Embedding → L2归一化向量 → 查询Embedding → 精确余弦Top3 → 依据门槛 → DeepSeek回答与原文引用校验。
+
+索引采用NumPy精确向量检索，适合当前小型库，不是FAISS或独立向量数据库。缓存放在.rag_cache，按文本、模型与端点指纹区分，排除Git和镜像。索引缓存仍应按知识资料权限保护。知识变化自动重建，服务同名模型升级时执行 `python build_index.py --force`，并重启后端。跨进程可能重复建库，暂未提供分布式索引构建锁。
+
+RAG_MIN_SCORE默认0.55，是未校准的演示余弦阈值，不沿用TF-IDF门槛，也不是正确率。无召回或低分时返回补充资料/人工工单提示；模型输出需带真实段落编号及至少6字符逐字引用，非法格式或引用被拦截。引用校验不能严格证明结论语义支持。仅明显短追问拼接历史，未实现模型问题改写。没有LoRA。
+
+## 接口
+
+[Swagger文档](http://127.0.0.1:8000/docs)可查看请求字段。注册登录返回token，在Authorize中填写；除健康检查、注册和登录外均要求 `Authorization: Bearer <token>`。
+
+| 方法 | 路径 | 功能 |
+| --- | --- | --- |
+| GET | /health | 存活检查与密钥是否配置，不验证模型连通性 |
+| POST | /auth/register、/auth/login、/auth/logout | 注册、登录、退出 |
+| GET | /me、/orders、/order-lines | 身份角色、本人订单与明细 |
+| POST / GET | /sessions | 创建或列出会话 |
+| GET | /sessions/{sid}/messages | 消息分页，可传before |
+| DELETE | /sessions/{sid} | 删除会话及关联工单 |
+| POST | /chat | 发送问题，保存成功问答 |
+| POST | /sessions/{sid}/tickets | 创建人工工单并暂停机器人 |
+| GET | /tickets | 本人工单 |
+| POST | /tickets/{tid}/message、/tickets/{tid}/reopen | 用户补充、重开 |
+| GET | /staff/work | 客服待处理工单及旧售后 |
+| POST | /staff/tickets/{tid}/claim、/staff/tickets/{tid}/reply | 接单、回复，close默认false |
+| POST / GET | /returns | 新售后提交、本人记录 |
+| GET | /staff/returns | 客服待审核申请 |
+| POST | /staff/returns/{rid}/review | 审核新售后 |
+| POST / GET | /after-sales | 旧售后兼容 |
+| POST | /staff/after-sales/{aid}/review | 旧申请审核 |
+
+新售后请求示例：
+
+```json
+{
+  "line_id": "ORDER1001-L1",
+  "quantity": 1,
+  "reason": "商品不合适，申请退货",
+  "confirmed": true,
+  "request_key": "a-unique-request-key-001"
+}
+```
+
+401：认证失败；403：缺少客服或负责人权限；404：资源不可访问；409：状态、数量或幂等冲突；422：参数错误；429：限流；502：模型/工具异常；503：未配置模型密钥。
+
+## 数据库与迁移
+
+| 表组 | 内容 |
+| --- | --- |
+| app_users、app_tokens、app_staff | 用户、令牌摘要、客服授权 |
+| app_orders、app_order_lines | 归属、商品、数量、金额及演示签收 |
+| app_conversations、app_messages | 会话、消息和资料来源 |
+| app_tickets、app_ticket_owners | 工单快照、状态、负责人 |
+| app_return_requests | 请求键、内容摘要、商品数量、新售后状态 |
+| app_after_sales | 旧版申请兼容 |
+| app_audit | 业务操作记录 |
+
+旧版messages/orders无归属表不自动认领。0001基线已冻结，0002显式新增明细、新申请和负责人表，不删除旧字段和旧申请。当前仅验证新增表升级，不支持任意结构差异的自动修复。后续修改表结构需要新迁移，不能修改已执行版本；禁止自动降级删除业务数据。
+
+已有数据库升级前停止应用并备份：
 
 ```powershell
 .\.venv\Scripts\python.exe backup_db.py
+.\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-SQLite 备份保存到 `backups/`，使用数据库 backup API 而非直接复制活动文件。恢复前停止应用，保留当前文件，再将 `.env` 的 `DATABASE_URL` 指向经检查的备份副本并重启。MySQL 使用数据库快照或 mysqldump，另行制定备份周期和恢复演练。不要用文本编辑器保存 `.db` 文件。
+SQLite备份通过数据库backup API写入backups，先检查源库完整性。恢复时保留原文件，在副本上验证并将DATABASE_URL指向恢复副本。MySQL应使用快照或备份工具，SQLite不会自动迁移到MySQL。
 
-## 接口与验证
+应用create_all仍支持本地演示；生产部署应以版本迁移为准，不依赖自动建表修改字段。
 
-| 方法     | 路径                       | 功能                  |
-| ------ | ------------------------ | ------------------- |
-| GET    | /health                  | 健康检查，无需认证           |
-| POST   | /auth/register           | 注册并返回令牌，无需认证        |
-| POST   | /auth/login              | 登录并返回令牌，无需认证        |
-| POST   | /auth/logout             | 撤销当前令牌              |
-| GET    | /orders                  | 当前账号演示订单            |
-| POST   | /sessions                | 创建空会话，返回 session_id |
-| GET    | /sessions                | 当前账号最近100个有消息的会话    |
-| GET    | /sessions/{sid}/messages | 消息分页，before 为可选消息编号 |
-| DELETE | /sessions/{sid}          | 删除会话、消息和工单          |
-| POST   | /sessions/{sid}/tickets  | 提交工单并暂停机器人          |
-| GET    | /tickets                 | 当前账号最近100个工单        |
-| POST   | /chat                    | 根据会话编号生成并保存回答       |
+## Docker与MySQL
 
-注册和登录的请求体为 `{"username":"your_name","password":"your_password"}`；聊天请求为 `{"session_id":"服务端返回的编号","message":"支持退货吗？"}`；工单请求为 `{"summary":"需要人工核实的问题"}`。用户名区分大小写行为还受数据库排序规则影响，跨库部署需统一策略。
+需要安装并运行Docker。配置.env后：
 
-常见状态码：401 未登录/令牌失效；404 会话不存在或不属于当前用户；409 用户名冲突或会话暂停；422 参数不合要求；429 请求过于频繁；502 模型/工具调用失败；503 未配置模型密钥。
+```powershell
+docker compose up --build
+```
 
-接口文档：http://127.0.0.1:8000/docs 。除健康检查与登录注册外，接口要求 `Authorization: Bearer <token>`。Swagger 可以先调用注册接口，再在 Authorize 中填写返回的 token。
+Compose启动MySQL8.4、API和UI。API等待数据库健康，执行迁移后启动；UI使用BACKEND_URL访问API。8000、8501、3306仅绑定本机，MySQL使用命名卷保留数据。示例口令用于本地开发，镜像构建排除.env、数据库和备份。
+
+容器空库需要演示数据时，在另一个终端执行：
+
+```powershell
+docker compose exec api python seed_demo.py
+docker compose exec api python seed_order_lines.py
+```
+
+单独使用本机MySQL时，将DATABASE_URL设置为对应SQLAlchemy连接串。更换数据库不会自动搬迁数据；不要同时使用start.py和完整Compose抢占端口。
+
+## 测试与评估
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install httpx
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe evaluate_rag.py
 ```
 
-当前测试包含两项测试方法，其中接口测试覆盖注册登录、会话归属、空会话隐藏、历史和来源保存、工单重复提交、暂停回复、越权删除拦截及关联清理；另一项检查密码验证和基础检索。它不是完整质量评估集，不代表真实问答准确率。
+默认使用临时SQLite，模型回答模拟，不消耗真实API。TEST_DATABASE_URL可指向专用空测试库，绝不能指向业务数据库，测试会写入账号和订单。
 
-测试使用临时 SQLite 数据库，模拟模型回答，不消费真实 API。真实 DeepSeek、MySQL 和浏览器交互需在配置后验收。
+Embedding版本本地验证：11项测试通过，覆盖权限、会话、工单、并发申请与审核、幂等冲突、数量释放、人工多轮沟通、无召回、低分和伪造引用拦截，以及模拟向量排序、缓存和异常向量检查；SQLite基线升级和重复升级通过。未验证完整浏览器流程和真实模型输出兼容性。
+
+检索评估分别读取cases.json（15题回归）和challenges.json（5题挑战），生成 [报告](evaluation/REPORT.md) 与机器可读report.json。TF-IDF时期结果不再适用于向量版本。配置Embedding后重新运行评估，报告使用当前向量门槛并保留失败案例；回归失败影响退出码，挑战集仅报告。评估不测生成质量，不代表生产准确率。
+
+CI配置包含SQLite测试、模拟向量检索测试、迁移、镜像构建（真实Embedding评估需人工配置密钥后运行），以及独立MySQL服务中的基线、升级和并发测试。**配置存在不代表CI已成功运行；需推送后查看GitHub Actions。当前尚无本机Docker/MySQL实际验收结果。**
+
+建议手动验收：普通窗口登录buyer01、无痕窗口登录staff，依次测试政策问答、越权查ORDER2001、部分退货审核、接单补充关闭重开及删除。质量规则、网络异常和边界条件需进一步扩充。
 
 ## 常见问题
 
-| 现象                               | 排查与处理                                           |
-| -------------------------------- | ----------------------------------------------- |
-| No module named uvicorn          | 用运行 start.py 的同一个 `.venv` Python 执行 pip 安装依赖    |
-| PyCharm 日志红色但有 INFO              | Uvicorn 日志可能写入 stderr；看 ERROR、异常堆栈和响应码判断，不按颜色判断 |
-| localhost:8501 拒绝连接              | 确认 Streamlit 已启动、终端未关闭；尝试 http://127.0.0.1:8501 |
-| 端口已占用                            | 先停止旧实例，不要重复点击运行                                 |
-| 健康检查成功但不能聊天                      | /health 不测试密钥、余额、模型权限或实际模型连通性                   |
-| 502 模型服务不可用                      | 检查网络、密钥、模型和余额，也可能是工具异常；当前统一返回错误提示               |
-| 401 或页面要求重新登录                    | 登录令牌过期或已退出，请重新登录                                |
-| 历史列表为空                           | 首次成功问答后才显示；旧表数据不自动分配；也需确认数据库连接是否切换              |
-| 工单提交后不能继续聊天                      | 会话已暂停，可新建会话；没有坐席恢复接口                            |
-| 双击 .db 出现 NUL 或乱码                | SQLite 是二进制文件，用数据库工具连接后查看表，不要作为文本保存             |
-| database disk image is malformed | 数据库损坏；停止服务并保留原文件，从健康备份恢复；仅切换新库不能恢复旧聊天           |
-| MySQL 连接失败                       | 检查容器、端口、账号、库名；连接串中特殊字符需 URL 编码                  |
+| 现象 | 处理 |
+| --- | --- |
+| 缺少uvicorn/alembic | 用运行程序的同一个.venv解释器重新安装requirements |
+| 控制台INFO红色 | 可能是stderr日志，按ERROR堆栈判断，不按颜色判断 |
+| 页面连接被拒绝 | 确认前后端仍运行，使用127.0.0.1:8501，排查端口冲突 |
+| /health正常但聊天失败 | 检查密钥、网络、模型和余额，健康检查不实际调用模型 |
+| 历史列表为空 | 需成功问答，核对当前账号及数据库；旧数据不自动归属 |
+| 没有可选商品 | 运行seed_order_lines.py；真实系统应从订单接口同步 |
+| 售后提示不符合条件 | 核对演示签收时间、商品属性和数量，其他售后诉求转人工 |
+| 已转人工不能与机器人聊天 | 该会话持续暂停机器人，新建会话可继续咨询 |
+| .db显示乱码 | 数据库是二进制，使用SQLite工具查看，不用文本编辑器保存 |
+| database disk image is malformed | 停止服务、保留损坏原件，从健康备份副本恢复 |
+| 429请求频繁 | 等待限流窗口结束；登录注册按IP共同计数 |
 
-### 手动验收建议
+## 安全与已知限制
 
-1. 注册账号 A 和 B，确认两者的订单号不同。
-2. A 提问店铺政策，检查回答与知识库来源。
-3. 让 A 查询 B 的订单，确认不返回 B 的状态。
-4. 连续点击新建会话，确认列表不增加空白记录。
-5. 提交工单，确认重复点击返回同一编号、机器人暂停。
-6. 删除一个测试会话，确认消息和工单消失，另一个账号的数据不受影响。
-7. 运行备份脚本，在独立副本上检查恢复，不覆盖唯一原库。
+- 密码采用随机盐PBKDF2，令牌摘要入库，12小时过期；退出仅撤销当前令牌。没有密码找回和全设备注销。
+- 会话、订单和售后按用户隔离；客服角色可以查看全店工作，没有多租户或细分客服组。
+- 限流为单进程内存：聊天每账号每分钟10次、建会话20次，登录注册每IP合计10次。没有分布式限流。
+- 售后并发保护不等于完整系统幂等：聊天请求尚无幂等键与串行化；模型调用长事务、删除与回复竞态仍需完善。
+- 不具备真实商品库存、订单物流、支付退款、通知、HTTPS生产入口和完整监控告警；业务规则为模拟范围。
+- .gitignore排除.env、数据库、备份、IDE配置和发布包，模板密钥为空。真实客户资料、训练数据和截图需脱敏；忽略规则不会清除已提交历史。
+- 公开演示凭据仅供本机测试，不要直接公网部署。发布前应明确许可证并审查依赖授权。
 
-## 尚未接通的生产能力
+后续优先完成真实MySQL与容器验收、聊天并发与事务改造、失败检索优化和独立业务评估，再接入授权的真实系统。
 
-- 真实商品、库存、订单、物流和售后平台接口；目前只有账号专属演示订单。
-- 写入业务操作、退款、取消订单：未开放，不会实际操作资金。
-- 多租户商家隔离、管理员/坐席角色和工单处理界面。
-- embedding、混合检索、重排序、知识审批、生效时间过滤与自动更新；目前仍为本地 TF-IDF，不是语义检索。来源和段落编号可追溯，重启后重建索引。
-- Redis 分布式限流、全局并发控制、严格处理同一会话并发发言/人工接管事务竞态。
-- HTTPS、密码重置、账号锁定、敏感信息自动脱敏、聊天保留期限、监控、模型费用统计、流式输出和自动重试去重。
-
-已有单进程每分钟限流：按账号聊天10次、创建会话20次，按客户端IP登录注册合计10次。重启会重置，反向代理环境需配置可信代理。审计只保存动作、用户和目标标识；业务表中的聊天与工单可能含用户主动输入的个人信息，生产需设置访问控制和清理策略。
-
-不要直接公网部署。真实上线前，应完成上述权限、并发、运维和外部系统验收，并使用脱敏业务问题测试政策准确性、越权和工具调用。
-
-## 求职展示与后续开发
-
-可以展示的内容包括：有权限边界的工具调用、可追溯的基础 RAG、登录与会话管理、人工工单持久化和隔离数据库测试。演示数据和模拟测试应明确标注，不应写成真实电商生产上线或未经测量的准确率、节省成本数据。
-
-建议下一步补充售后申请与人工坐席后台，再加入幂等键、并发控制、Alembic 迁移和脱敏评估集。对于真实上线，需取得业务接口和授权后逐项验收。
-
-## 参考文档
-
-- [DeepSeek API](https://api-docs.deepseek.com/)
-- [FastAPI](https://fastapi.tiangolo.com/)
-- [Streamlit](https://docs.streamlit.io/)
-- [SQLAlchemy](https://docs.sqlalchemy.org/)
-
-本仓库当前未声明开源许可证；发布或用于商业分发前应明确授权方式，并检查所用依赖许可证。
-
-
-## 发布到 GitHub
-
-仓库仅包含源代码、示例知识和配置模板。`.gitignore` 排除了本地密钥、数据库、备份、IDE 配置和插件安装包。请提交 `.env.example`，不要提交 `.env`。
-
-示例账号需自行注册，文档中的数据库口令仅为本地开发示例。知识库新增资料、测试数据和演示截图需确认不包含真实客户、订单、联系方式或令牌。忽略规则不影响已被 Git 跟踪的文件；若敏感信息曾公开提交，应撤销对应密钥并清理历史记录。

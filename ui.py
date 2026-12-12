@@ -1,3 +1,5 @@
+from uuid import uuid4
+import os
 import requests
 import streamlit as st
 
@@ -5,7 +7,7 @@ st.set_page_config(page_title="电商智能客服", page_icon="🛍️")
 st.title("电商智能客服")
 client = requests.Session()
 client.trust_env = False
-backend = "http://127.0.0.1:8000"
+backend = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
 
 def api(method, path, **kwargs):
     headers = {"Authorization": "Bearer " + st.session_state.get("token", "")}
@@ -36,15 +38,40 @@ if not st.session_state.get("token"):
     st.stop()
 
 try:
+    if api("GET", "/me")["staff"]:
+        with st.expander("人工坐席工作台"):
+            work = api("GET", "/staff/work")
+            for ticket in work["tickets"]:
+                st.write(ticket["summary"])
+                st.json(ticket.get("messages", ticket["transcript"]))
+                if st.button("接单", key="claim_"+ticket["id"]):
+                    api("POST", f"/staff/tickets/{ticket['id']}/claim")
+                    st.rerun()
+                close = st.checkbox("本次回复后关闭工单", key="close_flag_"+ticket["id"])
+                response = st.text_area("处理答复", key="reply_"+ticket["id"])
+                if st.button("发送人工回复", key="close_"+ticket["id"]):
+                    api("POST", f"/staff/tickets/{ticket['id']}/reply", json={"reply":response,"close":close})
+                    st.rerun()
+            for item in api("GET", "/staff/returns") + work["after_sales"]:
+                st.write(item)
+                decision = st.selectbox("审核结果", ["approved", "rejected"], key="decision_"+item["id"])
+                response = st.text_input("审核说明", key="review_"+item["id"])
+                if st.button("提交审核", key="submit_"+item["id"]):
+                    api("POST", (f"/staff/returns/{item['id']}/review" if "line_id" in item else f"/staff/after-sales/{item['id']}/review"), json={"decision":decision,"reply":response})
+                    st.rerun()
     with st.sidebar:
         st.caption("当前账号：" + st.session_state.get("username", ""))
         if st.button("退出登录"):
             api("POST", "/auth/logout")
             st.session_state.clear()
             st.rerun()
+        if st.button("申请售后 / 查看进度", use_container_width=True):
+            st.session_state.show_after_sales = True
+            st.rerun()
         st.header("历史会话")
         if st.button("＋ 新建会话", use_container_width=True):
             st.session_state.pop("sid", None)
+            st.session_state.show_after_sales = False
             st.rerun()
         sessions = api("GET", "/sessions")
         for session in sessions:
@@ -54,6 +81,7 @@ try:
                 if st.button(session["title"], key=session_id, use_container_width=True,
                              type="primary" if session_id == st.session_state.get("sid") else "secondary"):
                     st.session_state.sid = session_id
+                    st.session_state.show_after_sales = False
                     st.rerun()
             with delete_col:
                 if st.button("🗑", key=f"delete_{session_id}", help="删除会话"):
@@ -90,6 +118,14 @@ try:
         with st.expander("我的工单"):
             for ticket in api("GET", "/tickets"):
                 st.write(ticket["id"], ticket["status"], ticket["summary"])
+                if ticket["status"] == "waiting_user":
+                    extra = st.text_area("补充说明", key="extra_"+ticket["id"])
+                    if st.button("发送补充", key="extra_send_"+ticket["id"]):
+                        api("POST", f"/tickets/{ticket['id']}/message", json={"reply":extra})
+                        st.rerun()
+                if ticket["status"] == "closed" and st.button("重新打开", key="reopen_"+ticket["id"]):
+                    api("POST", f"/tickets/{ticket['id']}/reopen")
+                    st.rerun()
     sid = st.session_state.get("sid")
     if not sid:
         st.info("请输入问题开始咨询，发送后会自动保存会话。")
@@ -109,7 +145,35 @@ try:
             if message["sources"]:
                 with st.expander("知识库参考"):
                     st.json(message["sources"])
+    if st.session_state.get("show_after_sales"):
+        st.subheader("售后申请与进度")
+        st.caption("申请提交后由人工审核，当前为演示流程，不执行退款。")
+        if st.button("收起售后申请"):
+            st.session_state.show_after_sales = False
+            st.rerun()
+        lines = api("GET", "/order-lines")
+        if lines:
+            by_id = {line["id"]: line for line in lines}
+            line_id = st.selectbox("选择订单商品", list(by_id), format_func=lambda key: f"{key} · {by_id[key]['name']} · 可申请{by_id[key]['available']}件")
+            quantity = st.number_input("退货数量", min_value=1, max_value=100, step=1)
+            reason = st.text_area("申请原因")
+            confirmed = st.checkbox("确认提交给人工审核")
+            payload = {"line_id":line_id,"quantity":quantity,"reason":reason,"confirmed":True}
+            if st.session_state.get("return_payload") != payload:
+                st.session_state.return_payload = payload
+                st.session_state.return_key = uuid4().hex
+            if st.button("提交售后申请", disabled=not confirmed):
+                api("POST", "/returns", json=dict(payload, request_key=st.session_state.return_key))
+                st.success("已提交；同一请求重试不会重复创建。驳回后修改原因可重新申请。")
+        else:
+            st.info("暂无订单明细，请管理员初始化演示明细。")
+        st.dataframe(api("GET", "/returns"))
+        with st.expander("旧版售后记录"):
+            st.dataframe(api("GET", "/after-sales"))
     if question := st.chat_input("请输入问题"):
+        intent = any(term in question for term in ("我要退货", "我想退货", "我要退款", "我想退款", "申请退款", "申请退货", "申请售后", "办理售后", "查看售后", "售后进度"))
+        if intent and not any(term in question for term in ("不需要", "不想", "不用", "不要")):
+            st.session_state.show_after_sales = True
         with st.chat_message("user"):
             st.write(question)
         with st.spinner("正在处理…"):

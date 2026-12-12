@@ -1,0 +1,76 @@
+[
+  {
+    "query": "七天退货",
+    "expected": "退货",
+    "expected_source": "store.md"
+  },
+  {
+    "query": "多久发货",
+    "expected": "48小时",
+    "expected_source": "store.md"
+  },
+  {
+    "query": "蓝牙耳机参数",
+    "expected": "蓝牙",
+    "expected_source": "presales.md"
+  },
+  {
+    "query": "退款申请流程",
+    "expected": "退款",
+    "expected_source": "store.md"
+  },
+  {
+    "query": "火星基地核聚变燃料补给",
+    "expected": null
+  },
+  {
+    "query": "显示签收但是没有收到",
+    "expected": "未收到货",
+    "expected_source": "logistics.md"
+  },
+  {
+    "query": "退货运费谁承担",
+    "expected": "运费",
+    "expected_source": "aftersales.md"
+  },
+  {
+    "query": "优惠券不能用",
+    "expected": "结算页",
+    "expected_source": "payment.md"
+  },
+  {
+    "query": "发票开具",
+    "expected": "发票",
+    "expected_source": "payment.md"
+  },
+  {
+    "query": "拆封还能退吗",
+    "expected": "拆封",
+    "expected_source": "aftersales.md"
+  },
+  {
+    "query": "少件漏发错发",
+    "expected": "少件",
+    "expected_source": "logistics.md"
+  },
+  {
+    "query": "支付失败扣款",
+    "expected": "支付",
+    "expected_source": "payment.md"
+  },
+  {
+    "query": "退款没到账",
+    "expected": "支付凭证",
+    "expected_source": "aftersales.md"
+  },
+  {
+    "query": "运动鞋尺码",
+    "expected": "脚长",
+    "expected_source": "presales.md"
+  },
+  {
+    "query": "退货寄回地址",
+    "expected": "退货指引",
+    "expected_source": "aftersales.md"
+  }
+]

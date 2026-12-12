@@ -8,7 +8,31 @@ services:
       MYSQL_ROOT_PASSWORD: local_root_password
     ports:
       - "127.0.0.1:3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
     volumes:
       - mysql_data:/var/lib/mysql
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: mysql+pymysql://service:service_password@mysql:3306/customer_service?charset=utf8mb4
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+  ui:
+    build: .
+    environment:
+      BACKEND_URL: http://api:8000
+      STREAMLIT_SERVER_HEADLESS: "true"
+      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+    command: streamlit run ui.py --server.address=0.0.0.0
+    ports: ["127.0.0.1:8501:8501"]
+    depends_on: [api]
 volumes:
   mysql_data:

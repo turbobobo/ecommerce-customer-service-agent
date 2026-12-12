@@ -53,6 +53,45 @@ class Audit(Base):
     target: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
+class Staff(Base):
+    __tablename__ = "app_staff"
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id"), primary_key=True)
+class AfterSale(Base):
+    __tablename__ = "app_after_sales"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("app_orders.id"), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id"))
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    reply: Mapped[str] = mapped_column(Text, default="")
+
+class OrderLine(Base):
+    __tablename__ = "app_order_lines"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("app_orders.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    quantity: Mapped[int] = mapped_column()
+    reserved: Mapped[int] = mapped_column(default=0)
+    price_cents: Mapped[int] = mapped_column()
+    received_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    returnable: Mapped[bool] = mapped_column(default=True)
+class ReturnRequest(Base):
+    __tablename__ = "app_return_requests"
+    __table_args__ = (UniqueConstraint("user_id", "request_key"),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id"))
+    line_id: Mapped[str] = mapped_column(ForeignKey("app_order_lines.id"))
+    request_key: Mapped[str] = mapped_column(String(64))
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    quantity: Mapped[int] = mapped_column()
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    reply: Mapped[str] = mapped_column(Text, default="")
+class TicketOwner(Base):
+    __tablename__ = "app_ticket_owners"
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("app_tickets.id"), primary_key=True)
+    staff_id: Mapped[int] = mapped_column(ForeignKey("app_users.id"))
+
+
 def init_db():
-    # 新表名隔离旧版无归属数据；不自动认领、不覆盖旧聊天。
     Base.metadata.create_all(engine)

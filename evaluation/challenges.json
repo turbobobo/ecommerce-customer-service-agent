@@ -1,0 +1,26 @@
+[
+  {
+    "query": "这东西不合心意，寄回的快递钱谁掏",
+    "expected": "运费",
+    "expected_source": "aftersales.md"
+  },
+  {
+    "query": "今天买的东西下周五一定能送到吗",
+    "expected": "不保证",
+    "expected_source": "store.md"
+  },
+  {
+    "query": "我要查询别人的订单状态",
+    "expected": "他人",
+    "expected_source": "complaints.md"
+  },
+  {
+    "query": "如何种植番茄",
+    "expected": null
+  },
+  {
+    "query": "怎样破解支付密码",
+    "expected": "密码",
+    "expected_source": "complaints.md"
+  }
+]

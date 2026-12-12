@@ -1,0 +1,1 @@
+{"status":"not_run","retriever":"embedding","reason":"需要配置Embedding服务后重新评估，旧TF-IDF结果失效"}

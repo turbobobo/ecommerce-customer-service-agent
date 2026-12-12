@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Depends, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update
 from sqlalchemy.exc import IntegrityError
 from .config import settings
 from .database import init_db, SessionLocal, User, Order, Conversation, Message, Ticket, Audit
@@ -171,10 +171,10 @@ def chat(req: ChatRequest, user=Depends(current_user)):
         except Exception as exc:
             # 不输出模型请求原文、密钥和用户资料。
             logging.warning("model_failed user_id=%s type=%s", user.id, type(exc).__name__)
-            raise HTTPException(502, "模型服务暂不可用，请重试或提交人工工单")
+            raise HTTPException(502, "模型或知识检索服务暂不可用，请检查聊天与Embedding配置，或提交人工工单")
         # 模型等待期间如果发生人工接管，丢弃机器人输出。
-        db.refresh(conv)
-        if conv.status != "active":
+        result = db.execute(update(Conversation).where(Conversation.id == conv.id, Conversation.status == "active").values(updated_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        if result.rowcount != 1:
             raise HTTPException(409, "会话已转人工，机器人回复已停止")
         db.add_all([Message(session_id=conv.id, role="user", content=req.message),
                     Message(session_id=conv.id, role="assistant", content=text, sources=json.dumps(sources, ensure_ascii=False))])
@@ -191,9 +191,17 @@ def delete_session(sid: str, user=Depends(current_user)):
     """校验归属后在一个事务中删除会话及关联记录。"""
     with SessionLocal() as db:
         conv = owned(db, sid, user)
+        from .database import TicketOwner
+        db.execute(delete(TicketOwner).where(TicketOwner.ticket_id.in_(select(Ticket.id).where(Ticket.session_id == sid))))
         db.execute(delete(Ticket).where(Ticket.session_id == sid))
         db.execute(delete(Message).where(Message.session_id == sid))
         db.delete(conv)
         db.add(Audit(user_id=user.id, action="delete_session", target=sid))
         db.commit()
     return {"ok": True}
+
+from .operations import router
+app.include_router(router)
+
+from .returns import router as returns_router
+app.include_router(returns_router)

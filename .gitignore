@@ -34,3 +34,5 @@ Thumbs.db
 .DS_Store
 DBN-*.zip
 ecommerce-agent-release.zip
+
+.rag_cache/
